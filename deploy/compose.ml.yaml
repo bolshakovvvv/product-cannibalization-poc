@@ -1,0 +1,8 @@
+services:
+  ml:
+    build: ./ml-service
+    restart: unless-stopped
+    volumes:
+      - ./ml-service/model.joblib:/app/model.joblib:ro
+    expose:
+      - "8001"

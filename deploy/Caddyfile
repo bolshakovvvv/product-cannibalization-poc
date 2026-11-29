@@ -1,0 +1,9 @@
+nis.84-201-148-125.sslip.io {
+    tls {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+
+    reverse_proxy nginx:80
+}
