@@ -1,0 +1,5 @@
+services:
+  backend:
+    environment:
+      ML_MODE: remote
+      ML_BASE_URL: http://ml:8001
