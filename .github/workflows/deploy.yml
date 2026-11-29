@@ -73,7 +73,9 @@ jobs:
           fi
 
           cp "${jars[0]}" package/back.jar
-          cp deploy/compose.yaml deploy/nginx.conf deploy/deploy.sh package/
+          cp deploy/compose.yaml deploy/nginx.conf deploy/deploy.sh \
+          deploy/compose.ml.yaml deploy/compose.backend-ml.yaml \
+          deploy/compose.https.yaml deploy/Caddyfile package/
           printf '%s\n' "$RELEASE_ID" > package/frontend/release.txt
           tar -czf release.tar.gz -C package .
 
