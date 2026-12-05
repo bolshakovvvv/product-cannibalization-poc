@@ -195,3 +195,5 @@ h1 { margin: 0; font-size: clamp(29px, 3.1vw, 40px); letter-spacing: -.055em; fo
 .page-controls span { color: #667970; white-space: nowrap; }
 .workspace .page-controls button { border: 1px solid #dbe7de; background: #f9fbf8; color: #42624f; border-radius: 4px; font-size: 10px; padding: 6px 10px; font-weight: 650; }
 .workspace .page-controls button:hover:not(:disabled) { background: #eaf3eb; }
+
+.audience-analytics-link { display: flex; justify-content: flex-end; margin-bottom: 14px; }

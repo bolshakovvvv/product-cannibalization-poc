@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import './App.css'
+import PortfolioAnalyticsPage from './PortfolioAnalyticsPage'
 
 type ClientCard = {
   clientId: string
@@ -159,7 +160,7 @@ function exportCsv(filename: string, rows: AudiencePrediction[]) {
 }
 
 function App() {
-  const [activeTab, setActiveTab] = useState<'client' | 'audience'>('audience')
+  const [activeTab, setActiveTab] = useState<'client' | 'audience' | 'portfolio'>('audience')
 
   const [clientId, setClientId] = useState('')
   const [client, setClient] = useState<ClientCard | null>(null)
@@ -274,7 +275,14 @@ function App() {
         method: 'POST',
         headers: { Accept: 'application/json' },
       })
-      if (!response.ok) throw new Error('Не удалось рассчитать прогнозы.')
+      if (!response.ok) {
+        const message = response.status === 504
+          ? 'Превышено время ожидания ответа сервера (504). Большую аудиторию нужно рассчитывать фоновым заданием.'
+          : response.status === 502
+            ? 'Шлюз не смог получить ответ сервера (502). Проверьте состояние Java и ML-сервиса.'
+            : `Не удалось рассчитать прогнозы (HTTP ${response.status}). Проверьте журналы Java и ML-сервиса.`
+        throw new Error(message)
+      }
 
       const result: AudienceAnalysis = await response.json()
       setAnalysis(result)
@@ -400,23 +408,36 @@ function App() {
           </div>
           <details className="methodology-details">
             <summary>О методике</summary>
-            <div className="methodology-panel">
-              <strong>Прогноз покупки онкострахования</strong>
-              <dl>
-                <div><dt>Горизонт</dt><dd>30 дней</dd></div>
-                <div><dt>Модель</dt><dd>v4-rf · 46 признаков</dd></div>
-                <div><dt>Данные</dt><dd>Синтетические</dd></div>
-              </dl>
-              <p>Рейтинг формируется внутри загруженной аудитории. Сумма прогнозных вероятностей — оценка, а не фактическое число покупок.</p>
-              <p>Модель не измеряет причинный эффект коммуникаций или каннибализацию продуктов. Результаты предназначены для проверки прототипа, не для решений по реальным клиентам.</p>
-            </div>
+            {activeTab === 'portfolio' ? (
+              <div className="methodology-panel">
+                <strong>Наблюдаемая продуктовая аналитика</strong>
+                <dl>
+                  <div><dt>Горизонт</dt><dd>30 дней после T0</dd></div>
+                  <div><dt>Показатель</dt><dd>Фактический Y_30d в синтетике</dd></div>
+                  <div><dt>Модель ML</dt><dd>Не используется</dd></div>
+                </dl>
+                <p>Сравниваем наличие страхового продукта на дату среза с последующей покупкой онкострахования. Динамика группируется по дате среза.</p>
+                <p>Различия между группами не являются оценкой причинного влияния продукта или рассылки.</p>
+              </div>
+            ) : (
+              <div className="methodology-panel">
+                <strong>Прогноз покупки онкострахования</strong>
+                <dl>
+                  <div><dt>Горизонт</dt><dd>30 дней</dd></div>
+                  <div><dt>Модель</dt><dd>v4-rf · 46 признаков</dd></div>
+                  <div><dt>Данные</dt><dd>Синтетические</dd></div>
+                </dl>
+                <p>Рейтинг формируется внутри загруженной аудитории. Сумма прогнозных вероятностей — оценка, а не фактическое число покупок.</p>
+                <p>Модель не измеряет причинный эффект коммуникаций или каннибализацию продуктов. Результаты предназначены для проверки прототипа, не для решений по реальным клиентам.</p>
+              </div>
+            )}
           </details>
         </div>
         <div className="page-heading">
           <div>
-            <p className="overline">ОНКОСТРАХОВАНИЕ</p>
-            <h1>{activeTab === 'audience' ? 'Анализ аудитории' : 'Карточка клиента'}</h1>
-            <p className="subtitle">Прогноз покупки на горизонте 30 дней</p>
+            <p className="overline">{activeTab === 'portfolio' ? 'ПРОДУКТОВЫЙ ПОРТФЕЛЬ' : 'ОНКОСТРАХОВАНИЕ'}</p>
+            <h1>{activeTab === 'audience' ? 'Анализ аудитории' : activeTab === 'portfolio' ? 'Анализ продуктов' : 'Карточка клиента'}</h1>
+            <p className="subtitle">{activeTab === 'portfolio' ? 'Наблюдаемая динамика страхового портфеля' : 'Прогноз покупки на горизонте 30 дней'}</p>
           </div>
           {(analysis?.mode === 'MOCK' || clientPrediction?.mode === 'MOCK') && <span className="mode-notice">Тестовый расчёт</span>}
         </div>
@@ -427,9 +448,16 @@ function App() {
           aria-current={activeTab === 'audience' ? 'page' : undefined} onClick={() => setActiveTab('audience')}>Аудитории</button>
         <button type="button" className={`tab ${activeTab === 'client' ? 'tab-active' : ''}`}
           aria-current={activeTab === 'client' ? 'page' : undefined} onClick={() => setActiveTab('client')}>Клиенты</button>
+        <button type="button" className={`tab ${activeTab === 'portfolio' ? 'tab-active' : ''}`}
+          aria-current={activeTab === 'portfolio' ? 'page' : undefined} onClick={() => setActiveTab('portfolio')}>Продуктовая аналитика</button>
       </nav>
 
-      {activeTab === 'audience' ? (
+      {activeTab === 'portfolio' ? (
+        <PortfolioAnalyticsPage
+          onOpenClient={openClient}
+          preferredAudience={audience ? { audienceId: audience.audienceId, filename: audience.filename } : null}
+        />
+      ) : activeTab === 'audience' ? (
         <div className="audience-workspace">
           <section className="panel upload-panel" aria-labelledby="upload-title">
             <div className="section-heading">
@@ -467,6 +495,11 @@ function App() {
                 <div className="metric metric-highlight"><span className="metric-label">Топ-10% аудитории</span><strong>{analysis?.mode === 'ML' ? priority.length : '—'}</strong><span className="metric-detail">{analysis?.mode === 'ML' ? 'По рейтингу аудитории' : 'Ожидает расчёта'}</span></div>
               </section>
 
+              <div className="audience-analytics-link">
+                <button type="button" className="primary-button" onClick={() => setActiveTab('portfolio')}>
+                  Продуктовая аналитика этой аудитории
+                </button>
+              </div>
               <section className="panel" aria-labelledby="analyze-title">
                 <div className="section-heading analysis-head">
                   <div><p className="overline">ПРОГНОЗ</p><h2 id="analyze-title">Прогноз для аудитории</h2>
