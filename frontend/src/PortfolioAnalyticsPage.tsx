@@ -272,55 +272,51 @@ export default function PortfolioAnalyticsPage({
           </option>)}
         </select>
       </div>
-      <p>Показатели рассчитываются только по ID выбранной аудитории, а не по всей базе.</p>
       {audiencesLoading && <small>Загружаем список аудиторий…</small>}
       {audiencesError && <p className="portfolio-error" role="alert">{audiencesError}</p>}
     </div>
     {!selectedAudienceId ? <div className="portfolio-empty portfolio-select-placeholder">Сначала загрузите CSV во вкладке «Аудитории» или выберите аудиторию из списка выше.</div> : <>
     <div className="portfolio-toolbar">
       <div className="portfolio-field">
-        <label htmlFor="portfolio-source">Продукт A</label>
+        <label htmlFor="portfolio-source">Сравнить с онкострахованием</label>
         <select id="portfolio-source" value={source} onChange={(event) => setSource(event.target.value as Source)}>
           <option value="DMS">ДМС</option>
           <option value="ACCIDENT">Страхование от НС</option>
         </select>
       </div>
       <div className="portfolio-field">
-        <label htmlFor="portfolio-target">Продукт Б</label>
-        <select id="portfolio-target" value="ONCO" disabled><option value="ONCO">Онкострахование</option></select>
-      </div>
-      <div className="portfolio-field">
-        <label htmlFor="portfolio-assignment">Назначение</label>
+        <label htmlFor="portfolio-assignment">Группа</label>
         <select id="portfolio-assignment" value={assignment} onChange={(event) => setAssignment(event.target.value as Assignment)}>
           <option value="ALL">Все в аудитории</option><option value="PUSH">Назначен пуш</option><option value="CONTROL">Контроль</option>
         </select>
       </div>
-      <div className="portfolio-field portfolio-segment-field"><label htmlFor="portfolio-segment">Сегмент (точное название)</label><input id="portfolio-segment" type="text" placeholder="Все сегменты" value={segment} maxLength={100} onChange={(event) => setSegment(event.target.value)} /></div>
+      <details className="portfolio-filters"><summary>Дополнительные фильтры</summary><div className="portfolio-extra-filters">
+      <div className="portfolio-field portfolio-segment-field"><label htmlFor="portfolio-segment">Сегмент</label><input id="portfolio-segment" type="text" placeholder="Все сегменты" value={segment} maxLength={100} onChange={(event) => setSegment(event.target.value)} /></div>
       <div className="portfolio-field portfolio-date"><label htmlFor="portfolio-from">С</label><input id="portfolio-from" type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} /></div>
       <div className="portfolio-field portfolio-date"><label htmlFor="portfolio-to">По</label><input id="portfolio-to" type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} /></div>
+      </div></details>
       <button type="button" className="portfolio-secondary portfolio-refresh" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Обновить</button>
     </div>
 
-    <div className="portfolio-context"><strong>{sourceNames[source]} → Онкострахование</strong><span>Направление анализа: наличие продукта A и покупка продукта Б в течение 30 дней. Синтетические данные.</span></div>
+    <div className="portfolio-context"><strong>{sourceNames[source]} → Онкострахование</strong></div>
 
     {error && <div className="portfolio-error" role="alert">{error}</div>}
     {data && <div className="portfolio-audience-summary">
-      <strong>Аудитория {data.audience.audienceId.slice(0, 8)}</strong>
-      <span>{fmtCount(data.audience.inputClients)} ID загружено · {fmtCount(data.audience.foundClients)} найдено · {fmtCount(data.audience.missingClients)} нет в базе</span>
+      <span>{fmtCount(data.audience.foundClients)} клиентов найдено{data.audience.missingClients ? ` · ${fmtCount(data.audience.missingClients)} не найдены` : ''}</span>
       {data.overview.clients !== data.audience.foundClients && <small>После применения дополнительных фильтров в расчёте осталось {fmtCount(data.overview.clients)} клиентов.</small>}
     </div>}
     {loading && <div className="portfolio-loading" role="status">Загружаем показатели…</div>}
     {!loading && data && <>
       <div className="portfolio-metrics" aria-label="Основные показатели">
-        <div className="portfolio-metric"><span>Клиентов в выборке</span><strong>{fmtCount(data.overview.clients)}</strong><small>Последний срез на клиента</small></div>
-        <div className="portfolio-metric"><span>С продуктом A</span><strong>{fmtCount(data.overview.withProduct)}</strong><small>{sourceNames[source]} · активный полис</small></div>
-        <div className="portfolio-metric"><span>Покупок онко за 30 дней</span><strong>{fmtCount(data.overview.buyers)}</strong><small>Из {fmtCount(data.overview.observed)} известных исходов</small></div>
-        <div className="portfolio-metric portfolio-metric-focus"><span>Разница конверсий</span><strong>{fmtDelta(data.overview.differencePp)}</strong><small>С продуктом A минус без него</small></div>
+        <div className="portfolio-metric"><span>Клиентов в выборке</span><strong>{fmtCount(data.overview.clients)}</strong></div>
+        <div className="portfolio-metric"><span>С продуктом A</span><strong>{fmtCount(data.overview.withProduct)}</strong></div>
+        <div className="portfolio-metric"><span>Покупок онко за 30 дней</span><strong>{fmtCount(data.overview.buyers)}</strong></div>
+        <div className="portfolio-metric portfolio-metric-focus"><span>Разница конверсий</span><strong>{fmtDelta(data.overview.differencePp)}</strong></div>
       </div>
 
       <div className="portfolio-columns">
         <article className="portfolio-panel">
-          <div className="portfolio-panel-heading"><div><h2>Сравнение групп</h2><p>Наблюдаемые покупки онкострахования, Y_30d</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Покупки за 30 дней</h2></div></div>
           <div className="portfolio-comparison">
             {[{ label: 'С продуктом A', row: groupWith, color: 'blue' }, { label: 'Без продукта A', row: groupWithout, color: 'green' }].map((item) => <div key={item.label} className="portfolio-comparison-row">
               <div><strong>{item.label}</strong><small>{fmtCount(item.row?.buyers)} покупок из {fmtCount(item.row?.observed)} исходов</small></div>
@@ -328,25 +324,26 @@ export default function PortfolioAnalyticsPage({
               <b>{fmtRate(item.row?.conversion)}</b>
             </div>)}
           </div>
-          <p className="portfolio-footnote">{data.overview.unknownProduct > 0 ? `${fmtCount(data.overview.unknownProduct)} клиентов с неизвестным наличием продукта. ` : ''}Сравнение не учитывает различия между группами.</p>
+          <p className="portfolio-footnote">{data.overview.unknownProduct > 0 ? `${fmtCount(data.overview.unknownProduct)} клиентов с неизвестным наличием продукта. ` : ''}Группы могут различаться по другим признакам.</p>
         </article>
         <article className="portfolio-panel">
-          <div className="portfolio-panel-heading"><div><h2>Показатели портфеля</h2><p>Что можно вычислить из текущего набора</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Другие показатели</h2></div></div>
           <dl className="portfolio-facts"><div><dt>Покрытие исходами</dt><dd>{fmtRate(data.overview.clients ? data.overview.observed / data.overview.clients : null)}</dd></div>
             <div><dt>Без продукта A</dt><dd>{fmtCount(data.overview.withoutProduct)}</dd></div>
             <div><dt>Сегментов с отрицательной разницей</dt><dd>{fmtCount(signals)}</dd></div>
             <div><dt>Прекращения полисов</dt><dd className="portfolio-muted">Нет событий в БД</dd></div></dl>
-          <p className="portfolio-footnote">Число сигналов — количество сравнимых сегментов, где конверсия группы с продуктом ниже. Это не число подтверждённых случаев каннибализации.</p>
+          <p className="portfolio-footnote">Сигнал — сегмент с более низкой конверсией при наличии продукта.</p>
         </article>
       </div>
 
+      <details className="portfolio-more"><summary>Графики, сегменты и сценарии</summary><div className="portfolio-extra-content">
       <div className="portfolio-columns">
         <article className="portfolio-panel">
           <div className="portfolio-panel-heading"><div><h2>Динамика по времени</h2><p>По месяцу клиентского среза, а не дате покупки</p></div></div>
           <TrendChart points={data.trends}/>
         </article>
         <article className="portfolio-panel">
-          <div className="portfolio-panel-heading"><div><h2>Матрица продуктовых сочетаний</h2><p>ДМС × НС; доля покупок онкострахования</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Матрица продуктовых сочетаний</h2><p>ДМС × НС</p></div></div>
           <div className="portfolio-matrix">
             <div className="portfolio-matrix-label"/><div className="portfolio-matrix-label">НС: есть</div><div className="portfolio-matrix-label">НС: нет</div>
             {[true, false].map((dms) => <div className="portfolio-matrix-line" key={String(dms)}>
@@ -360,12 +357,12 @@ export default function PortfolioAnalyticsPage({
               })}
             </div>)}
           </div>
-          <p className="portfolio-footnote">Пересечение наличия действующих полисов. Оно не означает, что клиент покупал эти продукты одновременно. Неизвестные значения в матрицу не включены.</p>
+          <p className="portfolio-footnote">Совместное наличие полисов на дату среза.</p>
         </article>
       </div>
 
       <article className="portfolio-panel">
-        <div className="portfolio-panel-heading"><div><h2>Разбор по сегментам</h2><p>В каждой группе — фактические покупки, а не вероятность модели</p></div>
+        <div className="portfolio-panel-heading"><div><h2>Разбор по сегментам</h2><p>Покупки за 30 дней</p></div>
           <div className="portfolio-select-wrap"><label htmlFor="portfolio-dimension">Разрез</label><select id="portfolio-dimension" value={dimension} onChange={(e) => setDimension(e.target.value as Dimension)}>
             <option value="SEGMENT">Клиентский сегмент</option><option value="AGE">Возраст</option><option value="TENURE">Стаж в банке</option><option value="REGION">Регион</option>
           </select></div>
@@ -380,7 +377,7 @@ export default function PortfolioAnalyticsPage({
           })}
           {segments.length === 0 && <tr><td colSpan={5}>Нет данных</td></tr>}
         </tbody></table></div>
-        <p className="portfolio-footnote">При малых группах доли нестабильны. Наблюдаемые различия не доказывают влияние продукта.</p>
+        <p className="portfolio-footnote">Различия не означают причинного влияния.</p>
       </article>
 
       <div className="portfolio-columns">
@@ -390,23 +387,23 @@ export default function PortfolioAnalyticsPage({
             {data.alternatives.map((row) => <tr key={row.code}><td>{row.label}</td><td>{fmtRate(row.exposedConversion)}<small>n={fmtCount(row.exposedObserved)}</small></td>
               <td>{fmtRate(row.otherConversion)}<small>n={fmtCount(row.otherObserved)}</small></td><td>{fmtDelta(row.differencePp)}</td></tr>)}
           </tbody></table></div>
-          <p className="portfolio-footnote">Проверки однофакторные: различия по ним могут объясняться другими характеристиками клиентов. Цены и расторжения отсутствуют.</p>
+          <p className="portfolio-footnote">Однофакторное сравнение. Данные о ценах и расторжениях отсутствуют.</p>
         </article>
         <article className="portfolio-panel">
-          <div className="portfolio-panel-heading"><div><h2>Сравнение сценариев</h2><p>Контрольные исходы синтетического генератора</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Сравнение сценариев</h2><p>Синтетические данные</p></div></div>
           {data.scenarios.available ? <div className="portfolio-scenarios">{data.scenarios.values.map((scenario) => {
             const baseline = data.scenarios.values.find((item) => item.code === 'NEUTRAL')?.conversion
             const difference = scenario.conversion != null && baseline != null ? (scenario.conversion - baseline) * 100 : null
             return <div key={scenario.code} className="portfolio-scenario"><div><strong>{scenario.label}</strong><span>{fmtCount(scenario.buyers)} покупок</span></div><b>{fmtRate(scenario.conversion)}</b><div className="portfolio-scenario-track"><i style={{ width: `${Math.min(100, (scenario.conversion ?? 0) * 1000)}%` }}/></div><small>{scenario.code === 'NEUTRAL' ? 'Опорный сценарий' : `К базовому: ${fmtDelta(difference)}`}</small></div>
           })}</div>
             : <p className="portfolio-empty">{data.scenarios.note}</p>}
-          <p className="portfolio-footnote">{data.scenarios.note}</p>
+
         </article>
       </div>
 
       <div className="portfolio-columns">
         <article className="portfolio-panel">
-          <div className="portfolio-panel-heading"><div><h2>Клиентский эпизод</h2><p>События, восстановимые из признаков</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Клиентский эпизод</h2><p>Данные на дату среза</p></div></div>
           <form className="portfolio-search" onSubmit={(event) => void findEpisode(event)}><input placeholder="SYN_C0006672" aria-label="Идентификатор клиента" value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} required /><button className="portfolio-action" disabled={episodeLoading}>{episodeLoading ? 'Ищем…' : 'Найти'}</button></form>
           {episodeError && <p className="portfolio-error">{episodeError}</p>}
           {episode && <div className="portfolio-episode"><div className="portfolio-episode-head"><strong>{episode.clientId}</strong><button className="portfolio-link" type="button" onClick={() => onOpenClient(episode.clientId)}>Открыть карточку клиента</button></div>
@@ -419,13 +416,14 @@ export default function PortfolioAnalyticsPage({
             <p className="portfolio-footnote">{episode.observationNote}</p></div>}
         </article>
         <article className="portfolio-panel portfolio-decision">
-          <div className="portfolio-panel-heading"><div><h2>Карточка решения</h2><p>Что можно заключить из выбранного среза</p></div></div>
+          <div className="portfolio-panel-heading"><div><h2>Карточка решения</h2><p>Наблюдение и дальнейшая проверка</p></div></div>
           <h3>{data.decision.headline}</h3><p>{data.decision.observation}</p>
           <h4>Следующий шаг</h4><p>{data.decision.nextStep}</p>
           <p className="portfolio-footnote">{data.decision.limitation}</p>
           <button type="button" className="portfolio-secondary" onClick={() => downloadSummary(data)}>Экспортировать сводку CSV</button>
         </article>
       </div>
+      </div></details>
       <details className="portfolio-panel portfolio-passport"><summary>Паспорт расчёта</summary>
         <dl className="portfolio-facts"><div><dt>Данные</dt><dd>{data.passport.source}</dd></div><div><dt>Целевая переменная</dt><dd>{data.passport.target}</dd></div>
           <div><dt>Период срезов</dt><dd>{data.passport.periodStart ?? '—'} — {data.passport.periodEnd ?? '—'}</dd></div>

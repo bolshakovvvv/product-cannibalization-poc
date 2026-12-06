@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import './App.css'
 import PortfolioAnalyticsPage from './PortfolioAnalyticsPage'
+import BudgetPlanner from './BudgetPlanner'
 
 type ClientCard = {
   clientId: string
@@ -56,10 +57,18 @@ type AudienceMember = {
   snapshotId: string | null
 }
 
+type ModelInfo = {
+  modelVersion: string
+  threshold: number
+  dataCutoff: string | null
+  topFeatures?: { name: string; importance: number }[] | null
+}
+
 type AudiencePrediction = AudienceMember & {
   probability: number | null
   rank: number | null
   isTop10: boolean
+  sendDecision?: 'SEND' | 'DO_NOT_SEND' | null
   segment: 'TOP_10' | 'OTHER' | 'HIGH' | 'MEDIUM' | 'LOW' | 'NO_DATA'
 }
 
@@ -68,11 +77,16 @@ type ClientPrediction = {
   mode: 'MOCK' | 'ML'
   probability: number
   segment: 'UNRANKED' | 'HIGH' | 'MEDIUM' | 'LOW'
+  sendDecision?: 'SEND' | 'DO_NOT_SEND' | null
+  modelInfo?: ModelInfo | null
 }
 
 type AudienceAnalysis = {
   audienceId: string
   mode: string
+  modelInfo?: ModelInfo | null
+  snapshotFrom?: string | null
+  snapshotTo?: string | null
   summary: {
     totalClients: number
     analyzedClients: number
@@ -126,13 +140,6 @@ function Field({
   )
 }
 
-function number(value: number, digits = 1): string {
-  return new Intl.NumberFormat('ru-RU', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value)
-}
-
 function safeProbability(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
 }
@@ -145,8 +152,8 @@ function exportCsv(filename: string, rows: AudiencePrediction[]) {
     return `"${str.replace(/"/g, '""')}"`
   }
   const data = [
-    ['client_id', 'status', 'rank', 'probability', 'is_top10', 'segment'],
-    ...rows.map((p) => [p.clientId, p.status, p.rank, p.probability, p.isTop10, p.segment]),
+    ['client_id', 'status', 'rank', 'probability', 'is_top10', 'send_decision'],
+    ...rows.map((p) => [p.clientId, p.status, p.rank, p.probability, p.isTop10, p.sendDecision ?? '']),
   ]
   const csv = '\ufeff' + data.map((row) => row.map((v) => escapeCsv(v)).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
@@ -286,6 +293,9 @@ function App() {
 
       const result: AudienceAnalysis = await response.json()
       setAnalysis(result)
+      setBudgetShare(10)
+      if (result.mode === 'ML') setSegmentFilter('budget')
+      setPage(1)
     } catch (error) {
       setAnalysisError(error instanceof Error ? error.message : 'Ошибка анализа аудитории.')
     } finally {
@@ -316,13 +326,15 @@ function App() {
     }
   }
 
-  // Если прогноз уже рассчитан для аудитории, показываем его в карточке клиента.
   const fromAudience = client && analysis?.predictions.find(
     (prediction) => prediction.clientId === client.clientId && prediction.probability !== null,
   )
   const shownPrediction = client && clientPrediction?.clientId === client.clientId
     ? clientPrediction
     : fromAudience
+  const clientModelInfo = client && clientPrediction?.clientId === client.clientId
+    ? clientPrediction.modelInfo
+    : fromAudience ? analysis?.modelInfo : null
 
   const segmentName: Record<AudiencePrediction['segment'] | ClientPrediction['segment'], string> = {
     TOP_10: 'Топ-10% аудитории',
@@ -336,61 +348,34 @@ function App() {
 
   const [clientFilter, setClientFilter] = useState('')
   const [segmentFilter, setSegmentFilter] = useState('all')
-  const [minProbability, setMinProbability] = useState('')
+  const [budgetShare, setBudgetShare] = useState<5 | 10 | 20 | 30>(10)
   const [page, setPage] = useState(1)
   const pageSize = 50
 
   const scored = useMemo(() =>
     analysis?.predictions.filter((p) => p.status === 'FOUND' && safeProbability(p.probability)) ?? [],
-  [analysis])
-  const priority = useMemo(() => scored.filter((p) => p.isTop10), [scored])
-  const rest = useMemo(() => scored.filter((p) => !p.isTop10), [scored])
-  const expected = scored.reduce((sum, p) => sum + (p.probability ?? 0), 0)
-  const priorityExpected = priority.reduce((sum, p) => sum + (p.probability ?? 0), 0)
-  const avgPriority = priority.length ? priorityExpected / priority.length : null
-  const avgRest = rest.length ? rest.reduce((sum, p) => sum + (p.probability ?? 0), 0) / rest.length : null
-  const coverage = audience && audience.uniqueClientCount
-    ? (analysis ? scored.length : audience.foundCount) / audience.uniqueClientCount
-    : null
-
-  const histogram = useMemo(() => {
-    const bins = [
-      { label: '0–2%', min: 0, max: .02, count: 0 },
-      { label: '2–5%', min: .02, max: .05, count: 0 },
-      { label: '5–10%', min: .05, max: .10, count: 0 },
-      { label: '10–20%', min: .10, max: .20, count: 0 },
-      { label: '20%+', min: .20, max: Infinity, count: 0 },
-    ]
-    for (const p of scored) {
-      const bin = bins.find((b) => (p.probability ?? 0) >= b.min && (p.probability ?? 0) < b.max)
-      if (bin) bin.count += 1
-    }
-    return bins
-  }, [scored])
+    [analysis],
+  )
 
   const displayedMembers = useMemo(() => {
     const source: (AudienceMember | AudiencePrediction)[] = analysis ? analysis.predictions : members
     const normalizedQuery = clientFilter.trim().toLowerCase()
-    const threshold = minProbability.trim() === '' ? null : Number(minProbability) / 100
     return source.filter((p) => {
       if (normalizedQuery && !p.clientId.toLowerCase().includes(normalizedQuery)) return false
       if (segmentFilter === 'found' && p.status !== 'FOUND') return false
       if (segmentFilter === 'missing' && p.status !== 'NOT_FOUND') return false
       if (segmentFilter === 'top' && (!('isTop10' in p) || !p.isTop10)) return false
+      if (segmentFilter === 'budget' && (!('rank' in p) || p.rank == null || p.rank > Math.ceil(scored.length * budgetShare / 100))) return false
       if (segmentFilter === 'other' && (!('segment' in p) || p.segment !== 'OTHER')) return false
-      if (threshold !== null && (!('probability' in p) || !safeProbability(p.probability) || p.probability < threshold)) return false
+      if (segmentFilter === 'send' && (!('sendDecision' in p) || p.sendDecision !== 'SEND')) return false
+      if (segmentFilter === 'no-send' && (!('sendDecision' in p) || p.sendDecision !== 'DO_NOT_SEND')) return false
       return true
     })
-  }, [members, analysis, clientFilter, segmentFilter, minProbability])
+  }, [members, analysis, clientFilter, segmentFilter, scored.length, budgetShare])
 
   const pageCount = Math.max(1, Math.ceil(displayedMembers.length / pageSize))
   const currentPage = Math.min(page, pageCount)
   const pagedMembers = displayedMembers.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-
-  function exportPriority() {
-    if (!analysis || !priority.length) return
-    exportCsv(`audience-top10-${analysis.audienceId.slice(0, 8)}.csv`, priority)
-  }
 
   function exportFiltered() {
     if (!analysis) return
@@ -404,40 +389,22 @@ function App() {
       <header className="workspace-header">
         <div className="brand-row">
           <div className="brand-lockup">
-            <span className="brand-text"><strong>Аналитика предложений</strong><small>Страховые продукты</small></span>
+            <span className="brand-text"><strong>Страховые предложения</strong></span>
           </div>
           <details className="methodology-details">
-            <summary>О методике</summary>
-            {activeTab === 'portfolio' ? (
-              <div className="methodology-panel">
-                <strong>Наблюдаемая продуктовая аналитика</strong>
-                <dl>
-                  <div><dt>Горизонт</dt><dd>30 дней после T0</dd></div>
-                  <div><dt>Показатель</dt><dd>Фактический Y_30d в синтетике</dd></div>
-                  <div><dt>Модель ML</dt><dd>Не используется</dd></div>
-                </dl>
-                <p>Сравниваем наличие страхового продукта на дату среза с последующей покупкой онкострахования. Динамика группируется по дате среза.</p>
-                <p>Различия между группами не являются оценкой причинного влияния продукта или рассылки.</p>
-              </div>
-            ) : (
-              <div className="methodology-panel">
-                <strong>Прогноз покупки онкострахования</strong>
-                <dl>
-                  <div><dt>Горизонт</dt><dd>30 дней</dd></div>
-                  <div><dt>Модель</dt><dd>v4-rf · 46 признаков</dd></div>
-                  <div><dt>Данные</dt><dd>Синтетические</dd></div>
-                </dl>
-                <p>Рейтинг формируется внутри загруженной аудитории. Сумма прогнозных вероятностей — оценка, а не фактическое число покупок.</p>
-                <p>Модель не измеряет причинный эффект коммуникаций или каннибализацию продуктов. Результаты предназначены для проверки прототипа, не для решений по реальным клиентам.</p>
-              </div>
-            )}
+            <summary>О расчёте</summary>
+            <div className="methodology-panel">
+              <p>{activeTab === 'portfolio'
+                ? 'Сравнение покупок за 30 дней по группам клиентов.'
+                : 'Прогноз покупки за 30 дней и отбор по рейтингу или порогу модели.'}</p>
+              <p>Данные синтетические. Различия не подтверждают причинный эффект.</p>
+            </div>
           </details>
         </div>
         <div className="page-heading">
           <div>
-            <p className="overline">{activeTab === 'portfolio' ? 'ПРОДУКТОВЫЙ ПОРТФЕЛЬ' : 'ОНКОСТРАХОВАНИЕ'}</p>
-            <h1>{activeTab === 'audience' ? 'Анализ аудитории' : activeTab === 'portfolio' ? 'Анализ продуктов' : 'Карточка клиента'}</h1>
-            <p className="subtitle">{activeTab === 'portfolio' ? 'Наблюдаемая динамика страхового портфеля' : 'Прогноз покупки на горизонте 30 дней'}</p>
+                        <h1>{activeTab === 'audience' ? 'Анализ аудитории' : activeTab === 'portfolio' ? 'Анализ продуктов' : 'Карточка клиента'}</h1>
+
           </div>
           {(analysis?.mode === 'MOCK' || clientPrediction?.mode === 'MOCK') && <span className="mode-notice">Тестовый расчёт</span>}
         </div>
@@ -462,9 +429,8 @@ function App() {
           <section className="panel upload-panel" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
-                <p className="overline">ЗАГРУЗКА ДАННЫХ</p>
-                <h2 id="upload-title">Загрузить аудиторию</h2>
-                <p className="card-caption">CSV с колонкой <code>client_id</code>. Повторяющиеся идентификаторы исключаются автоматически.</p>
+                <h2 id="upload-title">Загрузить CSV</h2>
+                <p className="card-caption">Столбец <code>client_id</code></p>
               </div>
             </div>
             <form className="upload-form" onSubmit={uploadAudience}>
@@ -474,7 +440,7 @@ function App() {
                   disabled={audienceLoading} onChange={(event: ChangeEvent<HTMLInputElement>) => {
                     setCsvFile(event.target.files?.[0] ?? null)
                     setAudience(null); setMembers([]); setAnalysis(null)
-                    setClientFilter(''); setSegmentFilter('all'); setMinProbability(''); setPage(1)
+                    setClientFilter(''); setSegmentFilter('all'); setBudgetShare(10); setPage(1)
                     setAudienceError(''); setAnalysisError('')
                   }}/>
               </div>
@@ -488,103 +454,75 @@ function App() {
 
           {audience ? (
             <>
-              <section aria-label="Показатели аудитории" className="metric-strip">
-                <div className="metric"><span className="metric-label">Уникальных ID</span><strong>{audience.uniqueClientCount.toLocaleString('ru-RU')}</strong><span className="metric-detail">{audience.filename}</span></div>
-                <div className="metric"><span className="metric-label">Покрытие данных</span><strong>{coverage == null ? '—' : percent(coverage)}</strong><span className="metric-detail">{audience.foundCount} найдено · {audience.notFoundCount} не найдено</span></div>
-                <div className="metric"><span className="metric-label">Средний прогноз</span><strong>{analysis ? percent(analysis.summary.averageProbability) : '—'}</strong><span className="metric-detail">{analysis ? 'По клиентам с прогнозом' : 'Ожидает расчёта'}</span></div>
-                <div className="metric metric-highlight"><span className="metric-label">Топ-10% аудитории</span><strong>{analysis?.mode === 'ML' ? priority.length : '—'}</strong><span className="metric-detail">{analysis?.mode === 'ML' ? 'По рейтингу аудитории' : 'Ожидает расчёта'}</span></div>
-              </section>
-
-              <div className="audience-analytics-link">
-                <button type="button" className="primary-button" onClick={() => setActiveTab('portfolio')}>
-                  Продуктовая аналитика этой аудитории
-                </button>
+              <div className="audience-upload-status">
+                <strong>{audience.filename}</strong>
+                <span>Найдено {audience.foundCount.toLocaleString('ru-RU')} из {audience.uniqueClientCount.toLocaleString('ru-RU')}
+                  {audience.notFoundCount ? ` · Не найдено ${audience.notFoundCount.toLocaleString('ru-RU')}` : ''}</span>
+                <button type="button" className="table-action" onClick={() => setActiveTab('portfolio')}>Анализ продуктов</button>
               </div>
               <section className="panel" aria-labelledby="analyze-title">
                 <div className="section-heading analysis-head">
-                  <div><p className="overline">ПРОГНОЗ</p><h2 id="analyze-title">Прогноз для аудитории</h2>
-                    <p className="card-caption">{analysis ? `Обработано ${scored.length} из ${audience.uniqueClientCount} ID` : 'Рассчитайте прогнозы для найденных клиентов.'}</p>
-                  </div>
+                  <div><h2 id="analyze-title">Прогноз покупки</h2></div>
                   <button type="button" className="primary-button" onClick={() => void analyzeAudience()} disabled={analyzing || audience.foundCount === 0}>
                     {analyzing ? 'Рассчитываем…' : analysis ? 'Пересчитать прогнозы' : 'Рассчитать прогнозы'}
                   </button>
                 </div>
                 {analysisError && <p className="error" role="alert">{analysisError}</p>}
                 {analyzing && <p className="hint" role="status">Выполняется расчёт…</p>}
-                {analysis && (
-                  <>
-                    <div className="analysis-callouts">
-                      <div className="analysis-callout"><span>Прогнозируемые покупки</span><strong>{number(expected)}</strong><small>Сумма вероятностей по аудитории</small></div>
-                      <div className="analysis-callout"><span>Покупки · топ-10%</span><strong>{analysis.mode === 'ML' ? number(priorityExpected) : '—'}</strong><small>Сумма вероятностей группы</small></div>
-                      <div className="analysis-callout"><span>Доля покупок · топ-10%</span><strong>{analysis.mode === 'ML' && expected > 0 ? percent(priorityExpected / expected) : '—'}</strong><small>От общей суммы вероятностей</small></div>
-                    </div>
-                    <div className="chart-grid">
-                      <section className="chart-card" aria-labelledby="distribution-title">
-                        <div className="chart-title-row"><div><h3 id="distribution-title">Распределение прогнозов</h3><p>Количество клиентов по диапазонам вероятности</p></div><span className="chart-suffix">КЛИЕНТЫ</span></div>
-                        <div className="histogram" role="img" aria-label={histogram.map((b) => `${b.label}: ${b.count}`).join('; ')}>
-                          {histogram.map((bin) => <div className="histogram-row" key={bin.label}>
-                            <span>{bin.label}</span><div className="histogram-track"><div className="histogram-fill" style={{ width: `${scored.length ? Math.max(bin.count ? 2 : 0, bin.count / Math.max(1, ...histogram.map((b) => b.count)) * 100) : 0}%` }} /></div><strong>{bin.count}</strong>
-                          </div>)}
-                        </div>
-                      </section>
-                      <section className="chart-card" aria-labelledby="compare-title">
-                        <div className="chart-title-row"><div><h3 id="compare-title">Сравнение групп</h3><p>Средняя прогнозная вероятность покупки</p></div><span className="chart-suffix">% ПРОГНОЗА</span></div>
-                        {analysis.mode === 'ML' ? (
-                          <div className="comparison">
-                            {[{ label: 'Топ-10%', value: avgPriority, count: priority.length, cls: 'top' }, { label: 'Остальные', value: avgRest, count: rest.length, cls: 'rest' }].map((item) => <div className="comparison-group" key={item.label}>
-                              <div className="comparison-meta"><span>{item.label} <small>· {item.count} клиентов</small></span><strong>{item.value == null ? '—' : percent(item.value)}</strong></div>
-                              <div className="comparison-track"><div className={`comparison-fill ${item.cls}`} style={{ width: `${item.value == null ? 0 : Math.min(100, item.value / Math.max(avgPriority ?? 0, avgRest ?? 0, 0.000001) * 100)}%` }} /></div>
-                            </div>)}
-                            <p className="chart-note">Шкала нормирована на максимум группы.</p>
-                          </div>
-                        ) : <div className="chart-empty">Сравнение топ-10% доступно только в режиме ML.</div>}
-                      </section>
-                    </div>
-                  </>
-                )}
               </section>
-
+              {analysis?.mode === 'ML' && (
+                <BudgetPlanner
+                  clients={scored}
+                  modelInfo={analysis.modelInfo}
+                  snapshotFrom={analysis.snapshotFrom}
+                  snapshotTo={analysis.snapshotTo}
+                  share={budgetShare}
+                  onShareChange={(share) => { setBudgetShare(share); setPage(1) }}
+                  onExport={(selected, share) => exportCsv(`audience-top${share}-${analysis.audienceId.slice(0, 8)}.csv`, selected as AudiencePrediction[])}
+                />
+              )}
               <section className="panel table-panel" aria-labelledby="audience-list-title">
                 <div className="section-heading table-heading">
-                  <div><p className="overline">РЕЗУЛЬТАТЫ</p><h2 id="audience-list-title">Клиенты аудитории</h2><p className="card-caption">{displayedMembers.length} записей показано из {analysis?.predictions.length ?? members.length}</p></div>
+                  <div><h2 id="audience-list-title">Клиенты</h2><p className="card-caption">{displayedMembers.length} из {analysis?.predictions.length ?? members.length}</p></div>
                   <div className="export-actions">
-                    <button type="button" className="secondary-button" disabled={!analysis || !displayedMembers.length} onClick={exportFiltered}>Экспорт выборки</button>
-                    <button type="button" className="outline-button" disabled={analysis?.mode !== 'ML' || !priority.length} onClick={exportPriority}>Скачать топ-10%</button>
+                    <button type="button" className="secondary-button" disabled={!analysis || !displayedMembers.length} onClick={exportFiltered}>Скачать таблицу</button>
                   </div>
                 </div>
                 <div className="table-filters">
                   <div className="filter-item filter-search"><label htmlFor="client-filter">Поиск по ID</label><input id="client-filter" value={clientFilter} onChange={(e: ChangeEvent<HTMLInputElement>) => {setClientFilter(e.target.value);setPage(1)}} placeholder="Например, SYN_C000…" /></div>
                   <div className="filter-item"><label htmlFor="segment-filter">Группа</label><select id="segment-filter" value={segmentFilter} onChange={(e: ChangeEvent<HTMLSelectElement>) => {setSegmentFilter(e.target.value);setPage(1)}}>
-                    <option value="all">Все клиенты</option><option value="found">Найденные</option><option value="missing">Без данных</option>
-                    {analysis?.mode === 'ML' && <><option value="top">Топ-10%</option><option value="other">Остальные</option></>}
+                    <option value="all">Все клиенты</option>
+                    {analysis?.mode === 'ML' && <option value="budget">Выбранные {budgetShare}%</option>}
+                    {analysis?.modelInfo && <><option value="send">Слать</option><option value="no-send">Не слать</option></>}
+                    <option value="missing">Без данных</option>
                   </select></div>
-                  <div className="filter-item filter-small"><label htmlFor="min-probability">Прогноз от, %</label><input id="min-probability" type="number" min="0" max="100" step="0.1" inputMode="decimal" value={minProbability} onChange={(e: ChangeEvent<HTMLInputElement>) => {setMinProbability(e.target.value);setPage(1)}} placeholder="Любой" disabled={!analysis} /></div>
-                  <button className="reset-button" type="button" onClick={() => {setClientFilter('');setSegmentFilter('all');setMinProbability('');setPage(1)}}>Сбросить</button>
+                  <button className="reset-button" type="button" onClick={() => {setClientFilter('');setSegmentFilter('all');setPage(1)}}>Сбросить</button>
                 </div>
                 <div className="audience-table-wrapper">
                   <table className="audience-table">
-                    <thead><tr><th scope="col">Ранг</th><th scope="col">Клиент</th><th scope="col">Вероятность покупки</th><th scope="col">Группа</th><th scope="col">Данные</th><th scope="col"><span className="sr-only">Действие</span></th></tr></thead>
+                    <thead><tr><th scope="col">Ранг</th><th scope="col">Клиент</th><th scope="col">Вероятность покупки</th><th scope="col">Топ-10%</th><th scope="col">Слать / не слать</th><th scope="col">Данные</th><th scope="col"><span className="sr-only">Действие</span></th></tr></thead>
                     <tbody>
                       {pagedMembers.map((member) => <tr key={member.clientId} className={'isTop10' in member && member.isTop10 ? 'priority-row' : ''}>
                         <td className="rank-cell">{'rank' in member ? member.rank ?? '—' : '—'}</td>
                         <td className="client-id-cell">{member.clientId}</td>
                         <td className="numeric-cell">{'probability' in member && safeProbability(member.probability) ? percent(member.probability) : '—'}</td>
-                        <td>{'segment' in member && member.segment === 'TOP_10' ? <span className="tag tag-priority">Топ-10%</span> : 'segment' in member && member.segment === 'OTHER' ? <span className="tag tag-neutral">Остальные</span> : 'segment' in member && member.segment !== 'NO_DATA' ? <span className="tag tag-neutral">{segmentName[member.segment]}</span> : <span className="muted">—</span>}</td>
+                        <td>{'isTop10' in member && member.isTop10 ? <span className="tag tag-priority">Да</span> : 'probability' in member && member.probability != null ? '—' : '—'}</td>
+                        <td>{'sendDecision' in member && member.sendDecision === 'SEND' ? <span className="tag tag-send">Слать</span> : 'sendDecision' in member && member.sendDecision === 'DO_NOT_SEND' ? <span className="tag tag-neutral">Не слать</span> : <span className="muted">—</span>}</td>
                         <td><span className={`status-inline ${member.status === 'FOUND' ? 'status-found' : 'status-missing'}`}>{member.status === 'FOUND' ? 'Найден' : 'Не найден'}</span></td>
                         <td>{member.status === 'FOUND' ? <button type="button" className="table-action" onClick={() => openClient(member.clientId)}>Подробнее <span aria-hidden="true">↗</span></button> : '—'}</td>
                       </tr>)}
-                      {!displayedMembers.length && <tr><td colSpan={6} className="table-empty">Клиенты по выбранным фильтрам не найдены.</td></tr>}
+                      {!displayedMembers.length && <tr><td colSpan={7} className="table-empty">Клиенты по выбранным фильтрам не найдены.</td></tr>}
                     </tbody>
                   </table>
                 </div>
-                <div className="table-footer"><span>Сортировка по рейтингу · показано {displayedMembers.length ? (currentPage-1)*pageSize+1 : 0}–{Math.min(currentPage*pageSize,displayedMembers.length)} из {displayedMembers.length}</span>
+                <div className="table-footer"><span>Показано {displayedMembers.length ? (currentPage-1)*pageSize+1 : 0}–{Math.min(currentPage*pageSize,displayedMembers.length)} из {displayedMembers.length}</span>
                   <div className="page-controls"><button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>← Назад</button><span>{currentPage} / {pageCount}</span><button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Вперёд →</button></div>
                 </div>
               </section>
             </>
           ) : <section className="empty-board" aria-label="Начало работы">
             <h2>Нет загруженной аудитории</h2>
-            <p>Добавьте CSV с идентификаторами клиентов, чтобы рассчитать прогнозы и сформировать список приоритетных клиентов.</p>
+            <p>Загрузите CSV с идентификаторами клиентов.</p>
           </section>}
         </div>
       ) : (
@@ -611,7 +549,7 @@ function App() {
                 </dl>
                 <details className="technical-details"><summary>Технические сведения</summary><p>ID снимка: <code>{client.snapshotId}</code></p></details>
               </section>
-              <section className="panel"><h2>Коммуникации</h2><p className="card-caption">История взаимодействия на дату среза</p>
+              <section className="panel"><h2>Коммуникации</h2>
                 <div className="client-metrics"><div className="client-metric"><strong>{client.communications?.oncoPushes30d ?? '—'}</strong><span>Пушей онко · 30 дней</span></div><div className="client-metric"><strong>{client.communications?.allProductPushes7d ?? '—'}</strong><span>Все пуши · 7 дней</span></div><div className="client-metric"><strong>{client.communications?.allProductPushes30d ?? '—'}</strong><span>Все пуши · 30 дней</span></div></div>
                 <dl className="details-grid"><Field label="Дней с пуша онко" value={client.communications?.daysSinceOncoPush}/><Field label="Дней с пуша ДМС" value={client.communications?.daysSinceDmsPush}/><Field label="Открытия · 180 дней" value={percent(client.communications?.openRate180d)}/><Field label="CTR · 180 дней" value={percent(client.communications?.ctr180d)}/><Field label="Предыдущий продукт" value={client.communications?.previousPushProduct}/></dl>
               </section>
@@ -620,7 +558,15 @@ function App() {
             <aside><section className="panel prediction-panel"><p className="overline">МОДЕЛЬ / 30 ДНЕЙ</p><h2>Прогноз покупки</h2><div className="prediction-number">{shownPrediction?.probability != null ? percent(shownPrediction.probability) : '—'}</div>
               <p className="prediction-subtitle">{shownPrediction ? segmentName[shownPrediction.segment] : 'Расчёт ещё не выполнен'}</p>
               <div className="prediction-rule"/>
-              <p className="prediction-description">{shownPrediction ? (('mode' in shownPrediction ? shownPrediction.mode : analysis?.mode) === 'ML' ? 'Вероятность покупки в течение 30 дней' : 'Тестовый расчёт без ML-модели') : 'Расчёт вероятности покупки в течение 30 дней'}</p>
+              {shownPrediction?.sendDecision && <div className="prediction-decision">
+                <span>По порогу модели</span>
+                <strong className={shownPrediction.sendDecision === 'SEND' ? 'decision-send' : ''}>{shownPrediction.sendDecision === 'SEND' ? 'Слать' : 'Не слать'}</strong>
+              </div>}
+              {clientModelInfo && <div className="prediction-meta">
+                <span>{clientModelInfo.modelVersion}</span>
+                <span>Порог {percent(clientModelInfo.threshold)}</span>
+                <span>Данные {client.asOfAt.slice(0, 10)}</span>
+              </div>}
               <button className="primary-button full-width" type="button" onClick={() => void predictClient()} disabled={clientPredicting}>{clientPredicting ? 'Рассчитываем…' : shownPrediction ? 'Пересчитать' : 'Рассчитать прогноз'}</button>
               {clientPredictionError && <p className="error" role="alert">{clientPredictionError}</p>}
             </section></aside>
