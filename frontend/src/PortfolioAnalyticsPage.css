@@ -106,3 +106,13 @@
 .portfolio-audience-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; margin: 14px 0; font-size: 14px; }
 .portfolio-audience-summary span, .portfolio-audience-summary small { color: #64748b; }
 .portfolio-select-placeholder { padding: 34px 18px; text-align: center; }
+
+.portfolio-filters { flex: 1 1 100%; color: #42634e; font-size: 13px; }
+.portfolio-filters summary, .portfolio-more > summary { cursor: pointer; font-weight: 650; color: #2a694d; font-size: 13px; }
+.portfolio-extra-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 15px; }
+.portfolio-more { border: 1px solid #dfe8df; border-radius: 12px; background: #fff; padding: 18px 20px; }
+.portfolio-extra-content { display: grid; gap: 18px; margin-top: 20px; }
+.portfolio-dashboard .portfolio-audience-selector { margin-bottom: 0; padding: 14px 18px; }
+.portfolio-dashboard .portfolio-context { margin-top: -6px; }
+.portfolio-dashboard .portfolio-metric { min-height: 100px; padding: 16px; }
+.portfolio-dashboard .portfolio-metric small:empty { display: none; }

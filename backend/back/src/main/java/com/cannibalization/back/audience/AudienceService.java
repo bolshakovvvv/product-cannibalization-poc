@@ -4,6 +4,7 @@ package com.cannibalization.back.audience;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import com.cannibalization.back.ml.MlPredictionService;
+import com.cannibalization.back.ml.MlDecisionMetadataService;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -22,10 +23,13 @@ public class AudienceService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final MlPredictionService ml;
+    private final MlDecisionMetadataService metadata;
 
-    public AudienceService(DataSource dataSource, MlPredictionService ml) {
+    public AudienceService(DataSource dataSource, MlPredictionService ml,
+                           MlDecisionMetadataService metadata) {
         this.jdbc = new NamedParameterJdbcTemplate(dataSource);
         this.ml = ml;
+        this.metadata = metadata;
     }
 
     @Transactional
@@ -148,6 +152,7 @@ public class AudienceService {
     public Map<String, Object> analyze(UUID audienceId) {
         var members = getMembers(audienceId);
         var probabilities = ml.predictAudience(audienceId);
+        var modelInfo = metadata.current();
         var ranking = AudienceRanking.rank(probabilities);
         var predictions = new ArrayList<Map<String, Object>>();
 
@@ -168,6 +173,7 @@ public class AudienceService {
                 analyzed++;
                 sum += probability;
                 result.put("probability", probability);
+                result.put("sendDecision", modelInfo == null ? null : modelInfo.recommendation(probability));
                 result.put("rank", place.rank());
                 result.put("isTop10", place.top10());
                 if (place.top10()) {
@@ -191,6 +197,7 @@ public class AudienceService {
                 }
             } else {
                 result.put("probability", null);
+                result.put("sendDecision", null);
                 result.put("rank", null);
                 result.put("isTop10", false);
                 result.put("segment", "NO_DATA");
@@ -219,11 +226,21 @@ public class AudienceService {
         summary.put("mediumCount", medium);
         summary.put("lowCount", low);
 
-        return Map.of(
-                "audienceId", audienceId,
-                "mode", ml.mode(),
-                "summary", summary,
-                "predictions", predictions
-        );
+        var response = new LinkedHashMap<String, Object>();
+        response.put("audienceId", audienceId);
+        response.put("mode", ml.mode());
+        response.put("modelInfo", modelInfo);
+        response.put("summary", summary);
+        response.put("predictions", predictions);
+        var dates = jdbc.queryForMap("""
+                SELECT MIN(cs.as_of_at)::date AS snapshot_from,
+                       MAX(cs.as_of_at)::date AS snapshot_to
+                FROM cann_db.audience_member am
+                JOIN cann_db.client_snapshot cs ON cs.id = am.snapshot_id
+                WHERE am.audience_id = :audienceId
+                """, Map.of("audienceId", audienceId));
+        response.put("snapshotFrom", dates.get("snapshot_from"));
+        response.put("snapshotTo", dates.get("snapshot_to"));
+        return response;
     }
 }
