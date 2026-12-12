@@ -81,6 +81,21 @@ type ClientPrediction = {
   modelInfo?: ModelInfo | null
 }
 
+type ClientExplanation = {
+  clientId: string
+  modelVersion: string
+  probability: number
+  referenceProbability: number
+  method: 'permutation_shap_approx'
+  sampleCount: number
+  topFeatures: {
+    name: string
+    value: string | number | boolean | null
+    contribution: number
+    direction: 'UP' | 'DOWN' | 'NEUTRAL'
+  }[]
+}
+
 type AudienceAnalysis = {
   audienceId: string
   mode: string
@@ -176,6 +191,9 @@ function App() {
   const [clientPrediction, setClientPrediction] = useState<ClientPrediction | null>(null)
   const [clientPredicting, setClientPredicting] = useState(false)
   const [clientPredictionError, setClientPredictionError] = useState('')
+  const [clientExplanation, setClientExplanation] = useState<ClientExplanation | null>(null)
+  const [explaining, setExplaining] = useState(false)
+  const [explanationError, setExplanationError] = useState('')
 
   const [csvFile, setCsvFile] = useState<File | null>(null)
   const [audience, setAudience] = useState<AudienceUploadResponse | null>(null)
@@ -194,6 +212,8 @@ function App() {
     setError('')
     setClientPrediction(null)
     setClientPredictionError('')
+    setClientExplanation(null)
+    setExplanationError('')
 
     try {
       const response = await fetch(
@@ -309,6 +329,8 @@ function App() {
     const id = client.clientId
     setClientPredicting(true)
     setClientPredictionError('')
+    setClientExplanation(null)
+    setExplanationError('')
 
     try {
       const response = await fetch(`/api/clients/${encodeURIComponent(id)}/predict`, {
@@ -324,6 +346,43 @@ function App() {
     } finally {
       setClientPredicting(false)
     }
+  }
+
+  async function explainClient() {
+    if (!client || explaining) return
+    const id = client.clientId
+    setExplaining(true)
+    setExplanationError('')
+    setClientExplanation(null)
+    try {
+      const response = await fetch(`/api/clients/${encodeURIComponent(id)}/explain`, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(60000),
+      })
+      if (!response.ok) throw new Error('Не удалось получить объяснение прогноза.')
+      const result: ClientExplanation = await response.json()
+      if (result.clientId !== id || result.topFeatures?.length !== 3) {
+        throw new Error('Сервис вернул некорректное объяснение.')
+      }
+      setClientExplanation(result)
+    } catch (error) {
+      setExplanationError(error instanceof Error ? error.message : 'Ошибка объяснения прогноза.')
+    } finally {
+      setExplaining(false)
+    }
+  }
+
+  function formatExplanationValue(name: string, value: string | number | boolean | null): string {
+    if (value === null) return 'нет данных'
+    if (typeof value === 'boolean') return value ? 'да' : 'нет'
+    if (typeof value === 'number') {
+      if (/Open rate|CTR|Доля медицинских трат|Рост медицинских трат/i.test(name)) {
+        return `${(value * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`
+      }
+      return value.toLocaleString('ru-RU', { maximumFractionDigits: 2 })
+    }
+    return value
   }
 
   const fromAudience = client && analysis?.predictions.find(
@@ -531,7 +590,7 @@ function App() {
             <div className="section-heading"><div><p className="overline">ПОИСК КЛИЕНТА</p><h2 id="search-title">Карточка и индивидуальный прогноз</h2></div></div>
             <form onSubmit={findClient}><label htmlFor="client-id">ID клиента</label><div className="search-row">
               <input id="client-id" placeholder="SYN_C0006672" value={clientId} maxLength={100} autoComplete="off" disabled={loading} required
-                onChange={(event: ChangeEvent<HTMLInputElement>) => {setClientId(event.target.value);setClient(null);setError('');setClientPrediction(null);setClientPredictionError('')}}/>
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {setClientId(event.target.value);setClient(null);setError('');setClientPrediction(null);setClientPredictionError('');setClientExplanation(null);setExplanationError('')}}/>
               <button className="primary-button" type="submit" disabled={loading || !clientId.trim()}>{loading ? 'Загружаем…' : 'Найти клиента'}</button>
             </div></form>
             {loading && <p className="hint" role="status">Получаем данные из базы…</p>}
@@ -569,6 +628,24 @@ function App() {
               </div>}
               <button className="primary-button full-width" type="button" onClick={() => void predictClient()} disabled={clientPredicting}>{clientPredicting ? 'Рассчитываем…' : shownPrediction ? 'Пересчитать' : 'Рассчитать прогноз'}</button>
               {clientPredictionError && <p className="error" role="alert">{clientPredictionError}</p>}
+              {shownPrediction && analysis?.mode !== 'MOCK' && clientPrediction?.mode !== 'MOCK' && <>
+                <button className="secondary-button full-width explanation-button" type="button" onClick={() => void explainClient()} disabled={explaining || clientPredicting}>
+                  {explaining ? 'Объясняем прогноз…' : 'Почему такой прогноз?'}
+                </button>
+                {explanationError && <p className="error" role="alert">{explanationError}</p>}
+                {clientExplanation?.clientId === client.clientId && <div className="client-explanation">
+                  <h3>Три главных фактора для этого клиента</h3>
+                  <ul className="explanation-list">
+                    {clientExplanation.topFeatures.map((feature) => <li key={feature.name}>
+                      <span className="explanation-label">{feature.name}<small>У клиента: {formatExplanationValue(feature.name, feature.value)}</small></span>
+                      <strong className={feature.direction === 'UP' ? 'explanation-up' : 'explanation-down'}>
+                        {feature.contribution >= 0 ? '+' : '−'}{(Math.abs(feature.contribution) * 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} п.п.
+                      </strong>
+                    </li>)}
+                  </ul>
+                  <p className="hint">Приближённый вклад в вероятность относительно профилей обучающей выборки. Не причинный эффект.</p>
+                </div>}
+              </>}
             </section></aside>
           </div> : !loading && !error ? <div className="empty-board"><h2>Найдите клиента</h2><p>Введите идентификатор или перейдите из таблицы аудитории.</p></div> : null}
         </div>

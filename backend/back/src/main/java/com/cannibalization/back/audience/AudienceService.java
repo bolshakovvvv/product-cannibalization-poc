@@ -182,10 +182,8 @@ public class AudienceService {
                 }
 
                 if (realMl) {
-                    // Relative priority is based on ranking, not fixed score bands.
                     result.put("segment", place.top10() ? "TOP_10" : "OTHER");
                 } else {
-                    // Preserve the earlier MOCK demonstration for backward compatibility.
                     String segment = probability >= 0.7 ? "HIGH"
                             : probability >= 0.4 ? "MEDIUM" : "LOW";
                     switch (segment) {
@@ -205,7 +203,6 @@ public class AudienceService {
             predictions.add(result);
         }
 
-        // Ranked clients first, missing clients last. Alphabetical tie-break for missing IDs.
         predictions.sort(Comparator
                 .comparingInt((Map<String, Object> item) ->
                         item.get("rank") == null ? Integer.MAX_VALUE : ((Number) item.get("rank")).intValue())
@@ -216,12 +213,12 @@ public class AudienceService {
         summary.put("analyzedClients", analyzed);
         summary.put("averageProbability",
                 analyzed == 0 ? null : Math.round(sum / analyzed * 10000.0) / 10000.0);
-        // Counts refer ONLY to members with a calculated prediction.
+
         summary.put("top10Count", top10Count);
         summary.put("otherCount", analyzed - top10Count);
         summary.put("top10AverageProbability",
                 top10Count == 0 ? null : Math.round(selectedSum / top10Count * 10000.0) / 10000.0);
-        // Old counters are for MOCK, not probability bands in real ML.
+
         summary.put("highCount", high);
         summary.put("mediumCount", medium);
         summary.put("lowCount", low);

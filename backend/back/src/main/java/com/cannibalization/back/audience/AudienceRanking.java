@@ -5,10 +5,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Ranks clients within ONE audience. This is a marketing priority ranking,
- * not a model for estimating causal cannibalization or uplift.
- */
 public final class AudienceRanking {
     private AudienceRanking() {}
 
@@ -23,13 +19,11 @@ public final class AudienceRanking {
             }
         }
 
-        // Reproducible order for identical scores: client ID breaks ties.
         sorted.sort(Comparator
                 .<Map.Entry<String, Double>>comparingDouble(Map.Entry::getValue)
                 .reversed()
                 .thenComparing(Map.Entry::getKey));
 
-        // For n=100 -> 10 selected; for n=101 -> 11. For n=1 -> 1.
         int selected = (sorted.size() + 9) / 10;
         Map<String, Place> result = new LinkedHashMap<>();
         for (int i = 0; i < sorted.size(); i++) {
