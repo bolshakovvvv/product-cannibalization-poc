@@ -630,7 +630,7 @@ function App() {
               {clientPredictionError && <p className="error" role="alert">{clientPredictionError}</p>}
               {shownPrediction && analysis?.mode !== 'MOCK' && clientPrediction?.mode !== 'MOCK' && <>
                 <button className="secondary-button full-width explanation-button" type="button" onClick={() => void explainClient()} disabled={explaining || clientPredicting}>
-                  {explaining ? 'Объясняем прогноз…' : 'Почему такой прогноз?'}
+                  {explaining ? 'Загружаем признаки…' : '3 важнейших признака для клиента'}
                 </button>
                 {explanationError && <p className="error" role="alert">{explanationError}</p>}
                 {clientExplanation?.clientId === client.clientId && <div className="client-explanation">
@@ -643,7 +643,6 @@ function App() {
                       </strong>
                     </li>)}
                   </ul>
-                  <p className="hint">Приближённый вклад в вероятность относительно профилей обучающей выборки. Не причинный эффект.</p>
                 </div>}
               </>}
             </section></aside>
