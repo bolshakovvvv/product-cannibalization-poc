@@ -9,12 +9,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * One entry point for predictions: stable MOCK now, HTTP inference later.
- * Set ML_MODE=remote only when the Python inference service is ready.
- */
 @Service
 public class MlPredictionService {
+
+    private static final int BATCH_SIZE = 200;
 
     private final MlFeatureService features;
     private final MlHttpClient http;
@@ -36,7 +34,7 @@ public class MlPredictionService {
     }
 
     public double predictClient(String clientId) {
-        var client = features.forClient(clientId); // Also checks that client exists.
+        var client = features.forClient(clientId);
         return predict(List.of(client)).get(clientId);
     }
 
@@ -56,10 +54,9 @@ public class MlPredictionService {
             return result;
         }
 
-        // Small batches avoid sending a full audience in one huge HTTP request.
         Map<String, Double> received = new HashMap<>();
-        for (int offset = 0; offset < clients.size(); offset += 200) {
-            var batch = clients.subList(offset, Math.min(offset + 200, clients.size()));
+        for (int offset = 0; offset < clients.size(); offset += BATCH_SIZE) {
+            var batch = clients.subList(offset, Math.min(offset + BATCH_SIZE, clients.size()));
             for (var prediction : http.predict(batch)) {
                 if (prediction.clientId() == null || prediction.probability() == null
                         || !Double.isFinite(prediction.probability())

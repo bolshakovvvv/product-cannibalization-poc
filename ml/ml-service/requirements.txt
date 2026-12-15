@@ -1,4 +1,3 @@
-# Match scikit-learn used to create model(1).joblib.
 scikit-learn==1.9.1
 fastapi>=0.115,<1
 uvicorn>=0.30,<1

@@ -6,16 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class AudienceRanking {
-    private AudienceRanking() {}
+    private AudienceRanking() {
+    }
 
     public record Place(int rank, boolean top10) {}
 
     public static Map<String, Place> rank(Map<String, Double> probabilities) {
         var sorted = new ArrayList<>(probabilities.entrySet());
         for (var prediction : sorted) {
-            Double p = prediction.getValue();
-            if (p == null || !Double.isFinite(p) || p < 0 || p > 1) {
-                throw new IllegalArgumentException("Invalid probability for: " + prediction.getKey());
+            double probability = prediction.getValue() == null ? Double.NaN : prediction.getValue();
+            if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
+                throw new IllegalArgumentException("Некорректная вероятность для клиента " + prediction.getKey());
             }
         }
 

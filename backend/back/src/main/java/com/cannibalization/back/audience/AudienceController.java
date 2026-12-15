@@ -30,7 +30,6 @@ public class AudienceController {
         return service.getMembers(id);
     }
 
-
     @PostMapping("/{id}/analyze")
     public Map<String, Object> analyze(@PathVariable UUID id) {
         return service.analyze(id);

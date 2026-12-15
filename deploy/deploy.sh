@@ -79,8 +79,6 @@ printf 'RELEASE_ID=%s\n' "$release" > .release.env
 
 dc config --quiet
 
-# Keep persistent ML model and Caddy certificate volumes intact.
-# Python source/model updates are managed separately from this app release.
 dc up -d --no-deps ml https
 dc exec -T https caddy validate --config /etc/caddy/Caddyfile
 dc exec -T https caddy reload --config /etc/caddy/Caddyfile

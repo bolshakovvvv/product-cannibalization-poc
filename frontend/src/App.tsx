@@ -160,7 +160,6 @@ function safeProbability(value: number | null | undefined): value is number {
 }
 
 function exportCsv(filename: string, rows: AudiencePrediction[]) {
-  // Quotes and a leading apostrophe protect the spreadsheet from CSV formula injection.
   const escapeCsv = (value: string | number | boolean | null) => {
     let str = value == null ? '' : String(value)
     if (/^[=+@\-\t\r]/.test(str)) str = "'" + str

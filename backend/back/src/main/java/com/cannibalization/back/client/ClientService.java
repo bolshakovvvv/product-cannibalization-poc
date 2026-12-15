@@ -25,7 +25,6 @@ public class ClientService {
                 snapshot.getClientId(),
                 snapshot.getId(),
                 snapshot.getAsOfAt(),
-
                 new ClientCardResponse.Profile(
                         snapshot.getAge(),
                         snapshot.getGender(),

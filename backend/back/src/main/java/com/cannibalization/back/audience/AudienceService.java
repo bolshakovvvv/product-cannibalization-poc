@@ -1,102 +1,55 @@
-
 package com.cannibalization.back.audience;
 
+import com.cannibalization.back.ml.MlDecisionMetadataService;
+import com.cannibalization.back.ml.MlPredictionService;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
-import com.cannibalization.back.ml.MlPredictionService;
-import com.cannibalization.back.ml.MlDecisionMetadataService;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
-import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 @Service
 public class AudienceService {
 
-    private final NamedParameterJdbcTemplate jdbc;
+    private final AudienceDao dao;
     private final MlPredictionService ml;
     private final MlDecisionMetadataService metadata;
 
-    public AudienceService(DataSource dataSource, MlPredictionService ml,
+    public AudienceService(AudienceDao dao, MlPredictionService ml,
                            MlDecisionMetadataService metadata) {
-        this.jdbc = new NamedParameterJdbcTemplate(dataSource);
+        this.dao = dao;
         this.ml = ml;
         this.metadata = metadata;
     }
 
     @Transactional
     public AudienceUploadResponse upload(MultipartFile file) {
-        Set<String> clientIds = new LinkedHashSet<>();
-        int rowCount = 0;
+        var parsed = parseCsv(file);
+        var clientIds = parsed.clientIds();
+        int rowCount = parsed.rowCount();
 
-        try {
-            String content = new String(file.getBytes(), StandardCharsets.UTF_8)
-                    .replace("\uFEFF", "");
-
-            CSVFormat format = CSVFormat.DEFAULT.builder()
-                    .setHeader()
-                    .setSkipHeaderRecord(true)
-                    .setTrim(true)
-                    .setIgnoreEmptyLines(true)
-                    .get();
-
-            try (CSVParser parser = CSVParser.parse(content, format)) {
-                for (var row : parser) {
-                    String clientId = row.get("client_id");
-
-                    if (!clientId.isBlank()) {
-                        clientIds.add(clientId);
-                        rowCount++;
-                    }
-                }
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-
-        if (clientIds.isEmpty()) {
-            throw new IllegalArgumentException("CSV не содержит клиентов");
-        }
-
-        Map<String, UUID> snapshots = new HashMap<>();
-
-        jdbc.query("""
-                SELECT DISTINCT ON (client_id) client_id, id
-                FROM cann_db.client_snapshot
-                WHERE client_id IN (:ids)
-                ORDER BY client_id, as_of_at DESC, id DESC
-                """,
-                Map.of("ids", clientIds),
-                rs -> {
-                    snapshots.put(
-                            rs.getString("client_id"),
-                            rs.getObject("id", UUID.class)
-                    );
-                });
+        Map<String, UUID> snapshots = dao.findSnapshots(clientIds);
 
         UUID audienceId = UUID.randomUUID();
         int duplicates = rowCount - clientIds.size();
 
-        jdbc.update("""
-                INSERT INTO cann_db.audience
-                    (id, source_filename, input_row_count, duplicate_count)
-                VALUES (:id, :filename, :rows, :duplicates)
-                """,
-                new MapSqlParameterSource()
-                        .addValue("id", audienceId)
-                        .addValue("filename", file.getOriginalFilename())
-                        .addValue("rows", rowCount)
-                        .addValue("duplicates", duplicates));
+        dao.createAudience(audienceId, file.getOriginalFilename(), rowCount, duplicates);
 
-        List<SqlParameterSource> members = new ArrayList<>();
+        List<AudienceDao.Member> members = new ArrayList<>();
         int position = 1;
         int foundCount = 0;
 
@@ -107,23 +60,11 @@ public class AudienceService {
                 foundCount++;
             }
 
-            members.add(new MapSqlParameterSource()
-                    .addValue("id", UUID.randomUUID())
-                    .addValue("audienceId", audienceId)
-                    .addValue("clientId", clientId)
-                    .addValue("position", position++)
-                    .addValue("snapshotId", snapshotId)
-                    .addValue("status",
-                            snapshotId != null ? "FOUND" : "NOT_FOUND"));
+            members.add(new AudienceDao.Member(UUID.randomUUID(), audienceId, clientId,
+                    position++, snapshotId, snapshotId != null ? "FOUND" : "NOT_FOUND"));
         }
 
-        jdbc.batchUpdate("""
-                INSERT INTO cann_db.audience_member
-                    (id, audience_id, client_id, position, snapshot_id, status)
-                VALUES
-                    (:id, :audienceId, :clientId, :position, :snapshotId, :status)
-                """,
-                members.toArray(new SqlParameterSource[0]));
+        dao.addMembers(members);
 
         return new AudienceUploadResponse(
                 audienceId,
@@ -136,18 +77,47 @@ public class AudienceService {
         );
     }
 
-    public List<Map<String, Object>> getMembers(UUID audienceId) {
-        return jdbc.queryForList("""
-            SELECT
-                client_id AS "clientId",
-                status,
-                snapshot_id AS "snapshotId"
-            FROM cann_db.audience_member
-            WHERE audience_id = :id
-            ORDER BY position
-            """, Map.of("id", audienceId));
+    private record ParsedCsv(Set<String> clientIds, int rowCount) {}
+
+    private ParsedCsv parseCsv(MultipartFile file) {
+        var clientIds = new LinkedHashSet<String>();
+        int rowCount = 0;
+        try {
+            String content = new String(file.getBytes(), StandardCharsets.UTF_8)
+                    .replace("\uFEFF", "");
+            var format = CSVFormat.DEFAULT.builder()
+                    .setHeader()
+                    .setSkipHeaderRecord(true)
+                    .setTrim(true)
+                    .setIgnoreEmptyLines(true)
+                    .get();
+
+            try (var parser = CSVParser.parse(content, format)) {
+                if (!parser.getHeaderMap().containsKey("client_id")) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "CSV должен содержать колонку client_id");
+                }
+                for (var row : parser) {
+                    String clientId = row.get("client_id");
+                    if (!clientId.isBlank()) {
+                        clientIds.add(clientId);
+                        rowCount++;
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        if (clientIds.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "CSV не содержит клиентов");
+        }
+        return new ParsedCsv(clientIds, rowCount);
     }
 
+    public List<Map<String, Object>> getMembers(UUID audienceId) {
+        return dao.getMembers(audienceId);
+    }
 
     public Map<String, Object> analyze(UUID audienceId) {
         var members = getMembers(audienceId);
@@ -229,13 +199,7 @@ public class AudienceService {
         response.put("modelInfo", modelInfo);
         response.put("summary", summary);
         response.put("predictions", predictions);
-        var dates = jdbc.queryForMap("""
-                SELECT MIN(cs.as_of_at)::date AS snapshot_from,
-                       MAX(cs.as_of_at)::date AS snapshot_to
-                FROM cann_db.audience_member am
-                JOIN cann_db.client_snapshot cs ON cs.id = am.snapshot_id
-                WHERE am.audience_id = :audienceId
-                """, Map.of("audienceId", audienceId));
+        var dates = dao.snapshotDates(audienceId);
         response.put("snapshotFrom", dates.get("snapshot_from"));
         response.put("snapshotTo", dates.get("snapshot_to"));
         return response;

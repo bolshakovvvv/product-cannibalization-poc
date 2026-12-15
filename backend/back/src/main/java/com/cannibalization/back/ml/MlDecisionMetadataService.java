@@ -34,9 +34,13 @@ public class MlDecisionMetadataService {
     }
 
     public ModelInfo current() {
-        if (!remote) return null;
+        if (!remote) {
+            return null;
+        }
         ModelInfo info = client.get().uri("/health").retrieve().body(ModelInfo.class);
-        if (info == null) throw new IllegalStateException("ML service returned no model metadata");
+        if (info == null) {
+            throw new IllegalStateException("ML service returned no model metadata");
+        }
         return info;
     }
 }
